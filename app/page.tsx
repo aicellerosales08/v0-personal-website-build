@@ -95,6 +95,8 @@ type VideoItem = {
   url: string
   thumbnail?: string // optional cover image (YouTube makes one automatically)
   orientation?: 'landscape' | 'portrait' // 'portrait' for Reels / TikTok / Shorts
+  category?: string // groups videos in the side list, e.g. 'Product Promo', 'Social Media Reels'
+  duration?: string // optional label on the card, e.g. '0:45'
 }
 
 // ================= PROJECT GROUPS =================
@@ -129,6 +131,102 @@ function getVideoThumbnail(video: VideoItem) {
     if (id) return `https://img.youtube.com/vi/${id}/hqdefault.jpg`
   }
   return null
+}
+
+// ================= VIDEO CARD =================
+// Vertical videos get a 9:16 card, horizontal ones a 16:9 card.
+// Local video files play a silent preview when you hover over them.
+function VideoCard({ video, index, onPlay }: { video: VideoItem; index: number; onPlay: () => void }) {
+  const previewRef = useRef<HTMLVideoElement>(null)
+  const thumb = getVideoThumbnail(video)
+  const isPortrait = video.orientation === 'portrait'
+  const canPreview = video.source === 'file'
+
+  const startPreview = () => {
+    previewRef.current?.play().catch(() => {})
+  }
+  const stopPreview = () => {
+    const v = previewRef.current
+    if (!v) return
+    v.pause()
+    if (thumb) v.currentTime = 0
+  }
+
+  return (
+    <article className="work-card group min-w-0" style={{ animationDelay: `${Math.min(index, 12) * 80}ms` }}>
+      <button
+        type="button"
+        onClick={onPlay}
+        onMouseEnter={canPreview ? startPreview : undefined}
+        onMouseLeave={canPreview ? stopPreview : undefined}
+        aria-label={`Play ${video.title}`}
+        className={`block w-full relative ${isPortrait ? 'aspect-[9/16]' : 'aspect-video'} rounded-2xl overflow-hidden bg-[#111] shadow-sm transition-all duration-500 group-hover:-translate-y-1.5 group-hover:shadow-[0_24px_50px_-20px_rgba(200,49,111,.45)] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c8316f]/40`}
+      >
+        {thumb && (
+          // Plain <img> so remote thumbnails (YouTube) work without extra Next.js config
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={thumb}
+            alt=""
+            loading="lazy"
+            className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.04]"
+          />
+        )}
+
+        {canPreview && (
+          <video
+            ref={previewRef}
+            src={thumb ? video.url : `${video.url}#t=0.5`}
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
+              thumb ? 'opacity-0 group-hover:opacity-100' : ''
+            }`}
+          />
+        )}
+
+        {!thumb && !canPreview && (
+          <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-[#c8316f]/40 to-[#111]">
+            <Film size={36} className="text-white/60" />
+          </span>
+        )}
+
+        {/* dark fade at the bottom so the labels stay readable */}
+        <span aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/10" />
+
+        {/* center play button */}
+        <span
+          aria-hidden="true"
+          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full bg-white/90 text-[#c8316f] grid place-items-center shadow-lg transition-all duration-300 group-hover:scale-110 group-hover:bg-[#c8316f] group-hover:text-white"
+        >
+          <Play size={20} fill="currentColor" className="ml-0.5" />
+        </span>
+
+        {video.category && (
+          <span className="absolute top-3 left-3 max-w-[calc(100%-24px)] truncate rounded-full bg-black/55 backdrop-blur-sm px-2.5 py-1 text-[11px] font-medium text-white">
+            {video.category}
+          </span>
+        )}
+        {video.duration && (
+          <span className="absolute bottom-3 right-3 rounded-md bg-black/65 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+            {video.duration}
+          </span>
+        )}
+      </button>
+
+      <h3 className="mt-4 text-base md:text-lg font-bold text-gray-900 leading-snug group-hover:text-[#c8316f] transition-colors">
+        {video.title}
+      </h3>
+      {video.description && (
+        <p className="mt-1 text-sm text-gray-600 leading-relaxed line-clamp-2">{video.description}</p>
+      )}
+      {video.tags && video.tags.length > 0 && (
+        <p className="mt-2 text-xs text-gray-400">{video.tags.join(' · ')}</p>
+      )}
+    </article>
+  )
 }
 
 // ================= SCROLL REVEAL HOOK =================
@@ -1133,7 +1231,9 @@ export default function Portfolio() {
   type WorkTab = 'projects' | 'designs' | 'videos'
   const [workTab, setWorkTab] = useState<WorkTab>('projects')
   const [activeProjectGroup, setActiveProjectGroup] = useState<ProjectGroup>('Advance')
-  const [selectedVideo, setSelectedVideo] = useState<VideoItem | null>(null)
+  const [selectedVideoIndex, setSelectedVideoIndex] = useState<number | null>(null)
+  const [activeVideoCategory, setActiveVideoCategory] = useState<string | null>(null)
+  const [videoFormat, setVideoFormat] = useState<'all' | 'mobile' | 'web'>('all')
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
 
   const switchWorkTab = (tab: WorkTab) => {
@@ -1142,18 +1242,10 @@ export default function Portfolio() {
     setActiveProjectGroup('Advance')
     setActiveDesignCategory(null)
     setActiveSubFolder(null)
+    setActiveVideoCategory(null)
+    setVideoFormat('all')
     setLightboxIndex(null)
   }
-
-  // Close the video player with the Escape key
-  useEffect(() => {
-    if (!selectedVideo) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedVideo(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [selectedVideo])
 
   const [copiedDiscord, setCopiedDiscord] = useState(false)
 
@@ -1690,18 +1782,190 @@ const designs = [
 
   // ================= VIDEO EDITING =================
   // Add your edited videos here. The tab shows a "coming soon" card until this list has items.
-  // Copy one of the examples below, remove the // at the start of each line, and paste your link.
+  // HOW TO ADD ONE: copy one of the templates at the bottom of this list,
+  // remove the // at the start of each line, then fill in your details.
+  //   orientation: 'portrait'  → Reels / TikTok / Shorts (shows in the "Short-form" row)
+  //   orientation: 'landscape' → normal 16:9 videos (shows in the "Long-form" row)
+  //   category                 → videos with the same category are grouped in the side list
   const videos: VideoItem[] = [
     {
       title: 'KairOS App Promo',
       description: 'Vertical product promo for a productivity app, with kinetic typography, UI showcase, and smooth light/dark transitions.',
       tags: ['Motion Graphics', 'Product Promo', 'UI Showcase'],
+      category: 'Product Promo',
       source: 'file',
       url: '/kairos-promo.mp4',
       thumbnail: '/kairos-promo.png',
       orientation: 'portrait',
     },
+    {
+      title: 'Kconnect App Promo · Web',
+      description: 'Widescreen launch promo for a club and team management app, walking through events, member approvals and reports.',
+      tags: ['Motion Graphics', 'Product Promo', 'UI Showcase'],
+      category: 'Product Promo',
+      source: 'file',
+      url: '/kconnect-promo-web.mp4',
+      thumbnail: '/kconnect-promo-web.jpg',
+      orientation: 'landscape',
+      duration: '0:41',
+    },
+    {
+      title: 'Kconnect App Promo · Mobile',
+      description: 'The same Kconnect promo re-cut in 9:16 for Reels, TikTok and Stories.',
+      tags: ['Motion Graphics', 'Product Promo', 'Vertical Cut'],
+      category: 'Product Promo',
+      source: 'file',
+      url: '/kconnect-promo-mobile.mp4',
+      thumbnail: '/kconnect-promo-mobile.jpg',
+      orientation: 'portrait',
+      duration: '0:41',
+    },
+    {
+      title: 'POV: One Team for Your Event Catering',
+      description: 'POV-style reel showing a full-service pizza catering setup at an outdoor event.',
+      tags: ['Reels', 'Food', 'Events'],
+      category: 'Food & Catering',
+      source: 'file',
+      url: '/pov-one-team-catering.mp4',
+      thumbnail: '/pov-one-team-catering.jpg',
+      orientation: 'portrait',
+      duration: '0:16',
+    },
+    {
+      title: 'The Art of Catering',
+      description: 'Fast-paced reel of pizzas and grazing platters coming together, with elegant title text.',
+      tags: ['Reels', 'Food', 'Fast Cuts'],
+      category: 'Food & Catering',
+      source: 'file',
+      url: '/art-of-catering.mp4',
+      thumbnail: '/art-of-catering.jpg',
+      orientation: 'portrait',
+      duration: '0:12',
+    },
+    {
+      title: 'Made by Hand. Made with Passion.',
+      description: 'Moody, cinematic close-ups of dough, sauce and melting cheese, from hand to oven.',
+      tags: ['Reels', 'Food', 'Cinematic'],
+      category: 'Food & Catering',
+      source: 'file',
+      url: '/made-by-hand.mp4',
+      thumbnail: '/made-by-hand.jpg',
+      orientation: 'portrait',
+      duration: '0:15',
+    },
+    {
+      title: 'Behind the Scenes: Making Our Pizzas',
+      description: 'Behind-the-scenes reel from sauce to oven to box, with on-screen captions telling the story.',
+      tags: ['Reels', 'Food', 'Behind the Scenes'],
+      category: 'Food & Catering',
+      source: 'file',
+      url: '/behind-the-scenes-pizzas.mp4',
+      thumbnail: '/behind-the-scenes-pizzas.jpg',
+      orientation: 'portrait',
+      duration: '0:20',
+    },
+    {
+      title: 'Boutique Try-On Reel',
+      description: 'Outfit try-on reel for a fashion boutique, cutting between dresses and styling looks.',
+      tags: ['Reels', 'Fashion', 'Try-On'],
+      category: 'Fashion',
+      source: 'file',
+      url: '/annex-try-on.mp4',
+      thumbnail: '/annex-try-on.jpg',
+      orientation: 'portrait',
+      duration: '0:37',
+    },
+
+    // ---------- TEMPLATE: video file in /public (vertical reel) ----------
+    // {
+    //   title: 'Skincare Brand Reel',
+    //   description: 'Short description of the edit.',
+    //   tags: ['Reels', 'Color Grading', 'Captions'],
+    //   category: 'Social Media Reels',
+    //   source: 'file',
+    //   url: '/videos/skincare-reel.mp4',
+    //   thumbnail: '/videos/skincare-reel.png', // optional
+    //   orientation: 'portrait',
+    //   duration: '0:30', // optional
+    // },
+
+    // ---------- TEMPLATE: YouTube Shorts / TikTok-style (vertical) ----------
+    // {
+    //   title: 'Cafe Promo Short',
+    //   tags: ['Shorts', 'Food'],
+    //   category: 'Social Media Reels',
+    //   source: 'youtube',
+    //   url: 'https://youtube.com/shorts/XXXXXXXXXXX',
+    //   orientation: 'portrait',
+    // },
+
+    // ---------- TEMPLATE: YouTube / Vimeo (horizontal 16:9) ----------
+    // {
+    //   title: 'Company Intro Video',
+    //   description: 'Short description of the edit.',
+    //   tags: ['Corporate', 'Motion Graphics'],
+    //   category: 'Brand Videos',
+    //   source: 'youtube', // or 'vimeo'
+    //   url: 'https://www.youtube.com/watch?v=XXXXXXXXXXX',
+    //   orientation: 'landscape',
+    //   duration: '1:45',
+    // },
+
+    // ---------- TEMPLATE: Google Drive (set sharing to "Anyone with the link") ----------
+    // {
+    //   title: 'Product Ad',
+    //   tags: ['Ads'],
+    //   category: 'Ads',
+    //   source: 'drive',
+    //   url: 'https://drive.google.com/file/d/XXXXXXXXXXXX/view?usp=sharing',
+    //   thumbnail: '/videos/product-ad.png', // Drive has no auto thumbnail, so add one
+    //   orientation: 'landscape',
+    // },
   ]
+
+  // Short text shown above the videos for each category (optional)
+  const videoCategoryBlurbs: Record<string, string> = {
+    'Product Promo': 'Promo videos that show off apps and products with motion, typography and clean UI shots.',
+    'Social Media Reels': 'Short-form edits for Reels, TikTok and Shorts, made to stop the scroll.',
+    'Food & Catering': 'Reels for a pizza catering business: behind the scenes, cinematic close-ups and event POVs.',
+    Fashion: 'Try-on and styling reels made for fashion and boutique brands.',
+    'Brand Videos': 'Longer edits that tell a brand’s story.',
+    Ads: 'Video ads built to grab attention fast and drive action.',
+  }
+  const videoCategoryList = videos
+    .map((v) => v.category)
+    .filter((c): c is string => Boolean(c))
+    .filter((c, idx, arr) => arr.indexOf(c) === idx)
+  const videosInCategory = activeVideoCategory
+    ? videos.filter((v) => v.category === activeVideoCategory)
+    : videos
+  // Mobile = vertical 9:16, Web = horizontal 16:9
+  const mobileCount = videosInCategory.filter((v) => v.orientation === 'portrait').length
+  const webCount = videosInCategory.length - mobileCount
+  const portraitVideos =
+    videoFormat === 'web' ? [] : videosInCategory.filter((v) => v.orientation === 'portrait')
+  const landscapeVideos =
+    videoFormat === 'mobile' ? [] : videosInCategory.filter((v) => v.orientation !== 'portrait')
+  // Order used by the player's next / previous buttons (same order as on screen)
+  const videoPlayOrder = [...portraitVideos, ...landscapeVideos]
+  const selectedVideo = selectedVideoIndex !== null ? videoPlayOrder[selectedVideoIndex] ?? null : null
+  const goToVideo = (step: number) =>
+    setSelectedVideoIndex((i) =>
+      i === null ? i : (i + step + videoPlayOrder.length) % videoPlayOrder.length
+    )
+
+  // Video player keyboard controls: Esc closes, arrows go to the next / previous video
+  useEffect(() => {
+    if (selectedVideoIndex === null) return
+    const total = videoPlayOrder.length
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedVideoIndex(null)
+      if (total > 1 && e.key === 'ArrowRight') setSelectedVideoIndex((i) => (i === null ? i : (i + 1) % total))
+      if (total > 1 && e.key === 'ArrowLeft') setSelectedVideoIndex((i) => (i === null ? i : (i - 1 + total) % total))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedVideoIndex, videoPlayOrder.length])
 
 
 
@@ -2828,42 +3092,131 @@ const designs = [
                 <p className="text-gray-500 mt-2">Reels, ads and short-form edits will show up here soon.</p>
               </div>
             ) : (
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-12">
-                {videos.map((video, i) => {
-                  const thumb = getVideoThumbnail(video)
-                  return (
-                    <article key={video.title + i} className="work-card group" style={{ animationDelay: `${i * 90}ms` }}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedVideo(video)}
-                        aria-label={`Play ${video.title}`}
-                        className="block w-full relative aspect-video rounded-2xl overflow-hidden bg-gray-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#c8316f]/40"
-                      >
-                        {thumb ? (
-                          // Plain <img> so remote thumbnails (YouTube) work without extra Next.js config
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={thumb} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity duration-300" />
-                        ) : video.source === 'file' ? (
-                          <video src={`${video.url}#t=0.5`} muted playsInline preload="metadata" className="absolute inset-0 w-full h-full object-cover" />
-                        ) : null}
-                        <span className="absolute left-4 bottom-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-gray-900 shadow-md">
-                          <Play size={14} fill="currentColor" />
-                          Play
-                        </span>
-                        {video.orientation === 'portrait' && (
-                          <span className="absolute top-4 right-4 rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white">Vertical</span>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12">
+                {/* Category list (only shows when videos have categories) */}
+                {videoCategoryList.length > 0 && (
+                  <nav aria-label="Video categories" className="lg:col-span-3 min-w-0">
+                    <ul className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden -mx-6 px-6 lg:mx-0 lg:px-0 pb-2 lg:pb-0 lg:pr-2 lg:sticky lg:top-28">
+                      {[null, ...videoCategoryList].map((category) => {
+                        const isActive = activeVideoCategory === category
+                        const count = category ? videos.filter((v) => v.category === category).length : videos.length
+                        return (
+                          <li key={category ?? 'all'} className="shrink-0">
+                            <button
+                              onClick={() => {
+                                setActiveVideoCategory(category)
+                                setVideoFormat('all')
+                                setSelectedVideoIndex(null)
+                              }}
+                              className={`w-full flex items-baseline justify-between gap-6 whitespace-nowrap text-left px-4 py-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8316f]/40 ${
+                                isActive ? 'bg-[#c8316f]/10 text-[#c8316f] font-semibold lg:translate-x-1.5' : 'text-gray-600 hover:bg-gray-50 lg:hover:translate-x-1'
+                              } transition-all duration-300`}
+                            >
+                              <span>{category ?? 'All videos'}</span>
+                              <span className={`text-sm tabular-nums ${isActive ? 'text-[#c8316f]/60' : 'text-gray-400'}`}>{count}</span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </nav>
+                )}
+
+                {/* Videos in the selected category */}
+                <div className={`${videoCategoryList.length > 0 ? 'lg:col-span-9' : 'lg:col-span-12'} min-w-0`}>
+                  <div className="flex flex-wrap items-center justify-between gap-4 mb-10">
+                    <p key={activeVideoCategory ?? 'all'} className="work-blurb text-gray-600 max-w-[55ch]">
+                      {(activeVideoCategory && videoCategoryBlurbs[activeVideoCategory]) ||
+                        'Reels, promos and short-form edits. Hover to preview, click to watch.'}
+                    </p>
+
+                    {/* Mobile / Web switch */}
+                    {mobileCount > 0 && webCount > 0 && (
+                      <div role="group" aria-label="Video format" className="inline-flex p-1 rounded-full bg-gray-100">
+                        {[
+                          { key: 'all' as const, label: 'All', icon: null, count: videosInCategory.length },
+                          { key: 'mobile' as const, label: 'Mobile', icon: Smartphone, count: mobileCount },
+                          { key: 'web' as const, label: 'Web', icon: Monitor, count: webCount },
+                        ].map((opt) => {
+                          const isActive = videoFormat === opt.key
+                          const Icon = opt.icon
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              aria-pressed={isActive}
+                              onClick={() => {
+                                setVideoFormat(opt.key)
+                                setSelectedVideoIndex(null)
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-sm transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8316f]/40 ${
+                                isActive ? 'bg-[#c8316f] text-white shadow-md font-semibold' : 'text-gray-500 hover:text-gray-900'
+                              }`}
+                            >
+                              {Icon && <Icon size={14} />}
+                              {opt.label}
+                              <span className={`text-xs tabular-nums ${isActive ? 'text-white/75' : 'text-gray-400'}`}>{opt.count}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div key={`videos-${activeVideoCategory ?? 'all'}-${videoFormat}`} className="space-y-14">
+                    {portraitVideos.length === 0 && landscapeVideos.length === 0 && (
+                      <p className="rounded-3xl border-2 border-dashed border-gray-200 px-8 py-12 text-center text-gray-500">
+                        No videos in this format yet.
+                      </p>
+                    )}
+
+                    {/* Mobile (vertical 9:16) */}
+                    {portraitVideos.length > 0 && (
+                      <div>
+                        {landscapeVideos.length > 0 && (
+                          <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-gray-500 mb-5">
+                            <Smartphone size={15} className="text-[#c8316f]" />
+                            Mobile
+                            <span className="text-gray-400 font-normal normal-case tracking-normal">· 9:16 for Reels, TikTok, Shorts</span>
+                          </h3>
                         )}
-                      </button>
-                      <h3 className="mt-4 text-lg font-bold text-gray-900">{video.title}</h3>
-                      {video.description && (
-                        <p className="mt-1 text-[15px] text-gray-600 leading-relaxed line-clamp-2">{video.description}</p>
-                      )}
-                      {video.tags && video.tags.length > 0 && (
-                        <p className="mt-2 text-sm text-gray-400">{video.tags.join(', ')}</p>
-                      )}
-                    </article>
-                  )
-                })}
+                        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-x-4 md:gap-x-6 gap-y-10">
+                          {portraitVideos.map((video, i) => (
+                            <VideoCard
+                              key={video.url + i}
+                              video={video}
+                              index={i}
+                              onPlay={() => setSelectedVideoIndex(i)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Web (horizontal 16:9) */}
+                    {landscapeVideos.length > 0 && (
+                      <div>
+                        {portraitVideos.length > 0 && (
+                          <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-gray-500 mb-5">
+                            <Monitor size={15} className="text-[#c8316f]" />
+                            Web
+                            <span className="text-gray-400 font-normal normal-case tracking-normal">· 16:9 for websites and YouTube</span>
+                          </h3>
+                        )}
+                        <div className="grid sm:grid-cols-2 gap-x-6 gap-y-12">
+                          {landscapeVideos.map((video, i) => (
+                            <VideoCard
+                              key={video.url + i}
+                              video={video}
+                              index={portraitVideos.length + i}
+                              onPlay={() => setSelectedVideoIndex(portraitVideos.length + i)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -3486,19 +3839,56 @@ const designs = [
       {/* Video Player Modal */}
       {selectedVideo && (
         <div
-          className="fixed inset-0 bg-black/80 z-[70] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
-          onClick={() => setSelectedVideo(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedVideo.title}
+          className="fixed inset-0 bg-black/85 z-[70] flex items-center justify-center p-4 backdrop-blur-sm animate-fade-in"
+          onClick={() => setSelectedVideoIndex(null)}
         >
+          {videoPlayOrder.length > 1 && (
+            <>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  goToVideo(-1)
+                }}
+                className="absolute left-2 md:left-6 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors z-10"
+                aria-label="Previous video"
+              >
+                <ChevronLeft size={24} />
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  goToVideo(1)
+                }}
+                className="absolute right-2 md:right-6 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors z-10"
+                aria-label="Next video"
+              >
+                <ChevronRight size={24} />
+              </button>
+            </>
+          )}
+
           <div
+            key={selectedVideo.url}
             className={`relative w-full animate-slide-in-up ${
               selectedVideo.orientation === 'portrait' ? 'max-w-sm' : 'max-w-4xl'
             }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3 text-white">
-              <h3 className="font-bold text-base sm:text-lg truncate pr-4">{selectedVideo.title}</h3>
+              <div className="min-w-0 pr-4">
+                <h3 className="font-bold text-base sm:text-lg truncate">{selectedVideo.title}</h3>
+                {videoPlayOrder.length > 1 && (
+                  <p className="text-xs text-white/60 tabular-nums">
+                    {(selectedVideoIndex ?? 0) + 1} / {videoPlayOrder.length}
+                    {selectedVideo.category ? ` · ${selectedVideo.category}` : ''}
+                  </p>
+                )}
+              </div>
               <button
-                onClick={() => setSelectedVideo(null)}
+                onClick={() => setSelectedVideoIndex(null)}
                 className="shrink-0 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 hover:rotate-90 flex items-center justify-center transition-all duration-300"
                 aria-label="Close video"
               >
