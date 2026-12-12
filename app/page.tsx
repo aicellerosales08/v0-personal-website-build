@@ -1503,7 +1503,6 @@ const designs = [
   { image: '/AICELLEROSALESSALMPLEWORK24.png', category: 'Ad Creatives', subFolder: 'Set 2' },
   { image: '/AICELLEROSALESSALMPLEWORK25.png', category: 'Ad Creatives', subFolder: 'Set 2' },
   { image: '/AICELLEROSALESSALMPLEWORK26.png', category: 'Ad Creatives', subFolder: 'Set 2' },
-  { image: '/1.png', category: 'Ad Creatives', subFolder: 'Set 3' },
   { image: '/2.png', category: 'Ad Creatives', subFolder: 'Set 3' },
   { image: '/3.png', category: 'Ad Creatives', subFolder: 'Set 3' },
 
